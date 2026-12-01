@@ -64,6 +64,57 @@ TCP is a byte stream (not message-oriented), so naive `recv()` calls can suffer 
 
 ---
 
+## Project Structure
+
+```text
+MultiThreaded-TCP-UDP-Socket-Engine/
+├── include/
+│   ├── SocketCompat.hpp          # Cross-platform POSIX / Winsock2 RAII wrapper
+│   ├── ThreadPool.hpp            # Worker pool (mutex + condition_variable + future)
+│   ├── PacketProtocol.hpp        # Binary PNR1 framing & IEEE 802.3 CRC32 interface
+│   ├── TcpServer.hpp             # Multi-threaded TCP accept & session handler
+│   └── UdpServer.hpp             # Concurrent UDP datagram handler
+├── src/
+│   ├── ThreadPool.cpp            # Worker loop and graceful shutdown
+│   ├── PacketProtocol.cpp        # Big-endian serialization, CRC32 & stream decoder
+│   ├── TcpServer.cpp             # Non-blocking timeout accept loop & atomic metrics
+│   ├── UdpServer.cpp             # UDP recvfrom dispatcher & response sender
+│   ├── server_main.cpp           # Dual-protocol server binary (TCP 8080, UDP 8081)
+│   └── client_main.cpp           # Automated TCP & UDP verification client
+├── tests/
+│   └── test_protocol_and_pool.cpp# Framing, fragmentation, CRC32 & loopback tests
+├── CMakeLists.txt                # Cross-platform CMake build configuration
+└── Makefile                      # GCC/Clang build & test runner
+```
+
+---
+
+## Supported Protocol Message Types
+
+| Opcode | Name | Purpose |
+| :--- | :--- | :--- |
+| `0x01` | `PING` | Health-check request (returns `PONG`) |
+| `0x02` | `PONG` | Health-check response |
+| `0x03` | `ECHO_REQ` | Echo request carrying UTF-8/binary payload |
+| `0x04` | `ECHO_RESP` | Echo / telemetry acknowledgement response |
+| `0x05` | `TELEMETRY` | Device/sensor telemetry frame (used over TCP & UDP) |
+| `0x06` | `STATS_REQ` | Queries live atomic server telemetry counters |
+| `0x07` | `STATS_RSP` | Returns connections, packet count, RX/TX bytes, CRC errors |
+| `0xFF` | `ERR_FRAME` | Protocol framing or CRC32 validation error |
+
+---
+
+## How the Engine Works (Implementation Flow)
+
+1. **Startup (`src/server_main.cpp`):** Initializes `net::SocketRuntime` (Winsock2 on Windows, no-op on Linux), creates a `net::ThreadPool` sized to `std::thread::hardware_concurrency()`, and launches `TcpServer` (port `8080`) and `UdpServer` (port `8081`).
+2. **Connection & Datagram Dispatch:**
+   - `TcpServer::acceptLoop()` accepts incoming TCP connections and enqueues `handleClient()` tasks onto the `ThreadPool`.
+   - `UdpServer::receiveLoop()` reads incoming datagrams via `recvfrom()` and enqueues `handleDatagram()` tasks onto the `ThreadPool`.
+3. **Stream Framing & Integrity (`src/PacketProtocol.cpp`):** `decodePacket()` checks the `0x504E5231` magic header, waits for `9 + payloadLen + 4` bytes if fragmented (`DecodeStatus::INCOMPLETE`), and verifies IEEE 802.3 CRC32 before dispatching to `processPacket()`.
+4. **Graceful Shutdown (`SIGINT`):** `SO_RCVTIMEO` wakes the accept/receive loops periodically so `stop()` closes sockets, joins listener threads, and `ThreadPool::shutdown()` drains pending tasks cleanly.
+
+---
+
 ## Build & Run Instructions
 
 ### Option A: Linux / WSL / macOS (`g++` + `make`)
