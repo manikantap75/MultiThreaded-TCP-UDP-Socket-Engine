@@ -1,0 +1,99 @@
+# Multi-Threaded TCP/UDP Server & Socket Engine (`C++17`)
+
+A concurrent, cross-platform **TCP & UDP Socket Engine** built in modern **C++17** using **POSIX Sockets (Linux) / Winsock2 (Windows)**, a **custom worker ThreadPool** (`std::mutex`, `std::condition_variable`), **RAII socket handles**, and a **binary length-prefixed framing protocol with IEEE 802.3 CRC32 checksum validation**.
+
+Designed to showcase core **Systems, Networking, Concurrency, and Embedded/Platform Software** skills.
+
+---
+
+## Architecture
+
+```
+                     +----------------------------------+
+                     |       Client Applications        |
+                     |   (TCP Stream / UDP Datagrams)   |
+                     +--------+----------------+--------+
+                              |                |
+               TCP Port 8080  |                |  UDP Port 8081
+                              v                v
+                     +---------------+  +---------------+
+                     |   TcpServer   |  |   UdpServer   |
+                     | (Accept Loop) |  | (Recvfrom)    |
+                     +-------+-------+  +-------+-------+
+                             |                  |
+                             +--------+---------+
+                                      | Enqueue Tasks
+                                      v
+                     +----------------------------------+
+                     |        ThreadPool (Workers)      |
+                     |  mutex + condition_variable      |
+                     +----------------+-----------------+
+                                      |
+                                      v
+                     +----------------------------------+
+                     |   PacketProtocol (PNR1 Frame)    |
+                     |  Length Framing + CRC32 Verify   |
+                     +----------------------------------+
+```
+
+---
+
+## Binary Protocol Frame Format (`PNR1`)
+
+TCP is a byte stream (not message-oriented), so naive `recv()` calls can suffer from **packet fragmentation** or **sticky/coalesced packets**. This engine solves that with deterministic big-endian binary framing:
+
+```
++---------------+------------+---------------+--------------------+---------------+
+| Magic (4 B)   | Type (1 B) | Length (4 B)  | Payload (N Bytes)  | CRC32 (4 B)   |
+| 0x504E5231    | PING/ECHO  | Big-Endian    | UTF-8 / Binary     | IEEE 802.3    |
++---------------+------------+---------------+--------------------+---------------+
+```
+
+- **Magic (`0x504E5231` / `"PNR1"`):** Rejects malformed/unauthorized streams immediately.
+- **Length Prefix:** Safely accumulates partial `recv()` chunks until the full frame arrives.
+- **CRC32 Checksum:** Computed over `[Type + Length + Payload]` to detect bit-level corruption across unreliable links (especially critical over UDP).
+
+---
+
+## Key Engineering Highlights
+
+- **Cross-Platform RAII Socket Wrapper (`include/SocketCompat.hpp`):** Automatic descriptor cleanup (`closesocket` / `close`) via `ScopedSocket` preventing file-descriptor leaks even on exceptions or early returns.
+- **Zero-Busy-Wait Thread Pool (`include/ThreadPool.hpp`):** Fixed worker threads synchronized with `std::unique_lock<std::mutex>` and `std::condition_variable`, returning `std::future<T>` for task results.
+- **Lock-Free Metrics:** `std::atomic<uint64_t>` counters for active connections, packets processed, bytes RX/TX, and CRC32 error counts.
+- **Clean Signal Shutdown:** Handles `SIGINT` (`Ctrl+C`) gracefully using `SO_RCVTIMEO` timeouts and worker thread joining.
+
+---
+
+## Build & Run Instructions
+
+### Option A: Linux / WSL / macOS (`g++` + `make`)
+```bash
+make
+make test          # Runs framing, CRC32 corruption, threadpool & live TCP/UDP tests
+
+# Run Server (Terminal 1)
+./build/server 8080 8081
+
+# Run Client Probe (Terminal 2)
+./build/client 127.0.0.1 8080 8081
+```
+
+### Option B: CMake (Windows MSVC / MinGW or Linux)
+```bash
+cmake -B build
+cmake --build build
+ctest --test-dir build --output-on-failure
+```
+
+---
+
+## Interview Talking Points (Qualcomm / Systems Roles)
+
+1. **Why length-prefix framing over TCP?**  
+   TCP guarantees byte order, not message boundaries ("TCP sticky packet problem"). Reading a 9-byte header first tells the parser exactly how many payload + trailer bytes to wait for.
+2. **Why use a ThreadPool instead of spawning one thread per connection?**  
+   Spawning unbounded threads causes high context-switch overhead and memory exhaustion under load (C10K problem). A fixed `ThreadPool` bounds resource usage cleanly.
+3. **Why CRC32 on application frames?**  
+   While TCP/UDP have 16-bit checksums, application-level CRC32 protects against serialization bugs, buffer overwrites, or corrupt intermediate proxies.
+4. **How are race conditions prevented?**  
+   The task queue is guarded by `std::mutex` + `std::condition_variable`, and shared server statistics use `std::atomic` counters without lock contention.
