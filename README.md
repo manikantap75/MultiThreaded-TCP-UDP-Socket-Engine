@@ -83,6 +83,8 @@ MultiThreaded-TCP-UDP-Socket-Engine/
 │   └── client_main.cpp           # Automated TCP & UDP verification client
 ├── tests/
 │   └── test_protocol_and_pool.cpp# Framing, fragmentation, CRC32 & loopback tests
+├── docs/
+│   └── codespaces-live-run.png   # Verified GitHub Codespaces execution screenshot
 ├── CMakeLists.txt                # Cross-platform CMake build configuration
 └── Makefile                      # GCC/Clang build & test runner
 ```
@@ -135,6 +137,22 @@ cmake -B build
 cmake --build build
 ctest --test-dir build --output-on-failure
 ```
+
+---
+
+## Verified Live Execution (GitHub Codespaces — Linux POSIX)
+
+Compiled and verified end-to-end inside a **GitHub Codespaces Linux container** (`g++` with `-Wall -Wextra -Werror`) running the live TCP (`8080`) + UDP (`8081`) server and client probe:
+
+```text
+Shutting down servers...
+[TCP] Server stopped cleanly.
+[UDP] Server stopped cleanly.
+Final TCP Stats: conn=1, packets=4, crc_err=0
+Final UDP Stats: rx=1, tx=1, bad=0
+```
+
+![Codespaces Live TCP/UDP Server Execution](docs/codespaces-live-run.png)
 
 ---
 
